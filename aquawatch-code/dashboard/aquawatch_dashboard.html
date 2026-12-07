@@ -1,0 +1,1107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AquaWatch Dashboard</title>
+<meta name="description" content="Live monitoring and pump control for the AquaWatch smart water tank (ESP32 + Raspberry Pi, MQTT over WebSockets).">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 3C11 10 7 15 7 20a9 9 0 0 0 18 0c0-5-4-10-9-17z' fill='%231f7a99'/%3E%3C/svg%3E">
+<style>
+:root{
+  --bg:#f3f6f9; --panel:#ffffff; --panel-2:#f7f9fb; --line:#e2e8ee; --text:#14212b; --muted:#5d6b78; --faint:#8a97a3;
+  --water:#1f8fbf; --water-2:#56b7de; --accent:#1f7a99; --accent-ink:#ffffff;
+  --ok:#1e9e62; --ok-bg:#e5f6ee; --warn:#c98a06; --warn-bg:#fdf3dc; --bad:#d0412f; --bad-bg:#fde9e6; --info:#2f6fd6; --info-bg:#e7effc;
+  --shadow:0 1px 2px rgba(16,32,48,.06),0 4px 16px rgba(16,32,48,.05); --radius:14px;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#0e151b; --panel:#151f27; --panel-2:#1a2630; --line:#26343f; --text:#e6edf3; --muted:#9aa9b6; --faint:#6f7f8c;
+    --water:#2a9fd0; --water-2:#5cc3ea; --accent:#3aa6cc; --accent-ink:#06202b;
+    --ok:#3cc283; --ok-bg:#12301f; --warn:#e3ad3a; --warn-bg:#33280f; --bad:#f0705e; --bad-bg:#3a1a16; --info:#6ea2f5; --info-bg:#172a46;
+    --shadow:0 1px 2px rgba(0,0,0,.3),0 6px 20px rgba(0,0,0,.25);
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#0e151b; --panel:#151f27; --panel-2:#1a2630; --line:#26343f; --text:#e6edf3; --muted:#9aa9b6; --faint:#6f7f8c;
+  --water:#2a9fd0; --water-2:#5cc3ea; --accent:#3aa6cc; --accent-ink:#06202b;
+  --ok:#3cc283; --ok-bg:#12301f; --warn:#e3ad3a; --warn-bg:#33280f; --bad:#f0705e; --bad-bg:#3a1a16; --info:#6ea2f5; --info-bg:#172a46;
+  --shadow:0 1px 2px rgba(0,0,0,.3),0 6px 20px rgba(0,0,0,.25);
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--text);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,Ubuntu,sans-serif;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit}
+.wrap{max-width:1400px;margin:0 auto;padding:16px}
+/* ---------- top bar ---------- */
+.top{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:14px}
+.brand{display:flex;align-items:center;gap:10px;margin-right:auto}
+.brand svg{width:34px;height:34px}
+.brand h1{font-size:20px;margin:0;letter-spacing:.2px}
+.brand small{display:block;color:var(--muted);font-size:12.5px;font-weight:500}
+.pills{display:flex;gap:8px;flex-wrap:wrap}
+.pill{display:inline-flex;align-items:center;gap:7px;padding:6px 11px;border-radius:999px;background:var(--panel);border:1px solid var(--line);font-size:13px;color:var(--muted);white-space:nowrap}
+.pill b{color:var(--text);font-weight:600}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--faint);flex:none}
+.dot.ok{background:var(--ok);box-shadow:0 0 0 3px color-mix(in srgb,var(--ok) 22%,transparent)}
+.dot.warn{background:var(--warn)} .dot.bad{background:var(--bad)} .dot.info{background:var(--info)}
+.iconbtn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:34px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:var(--panel);cursor:pointer;font-size:13.5px}
+.iconbtn:hover{border-color:var(--accent)}
+.iconbtn svg{width:16px;height:16px}
+/* ---------- alerts ---------- */
+#alerts{display:flex;flex-direction:column;gap:8px;margin-bottom:14px}
+.alert{display:flex;align-items:center;gap:12px;padding:11px 14px;border-radius:12px;border:1px solid transparent;font-size:14px}
+.alert strong{font-weight:650}
+.alert.bad{background:var(--bad-bg);border-color:color-mix(in srgb,var(--bad) 35%,transparent);color:var(--text)}
+.alert.warn{background:var(--warn-bg);border-color:color-mix(in srgb,var(--warn) 35%,transparent)}
+.alert.info{background:var(--info-bg);border-color:color-mix(in srgb,var(--info) 30%,transparent)}
+.alert .ic{width:22px;height:22px;flex:none}
+.alert.bad .ic{color:var(--bad)} .alert.warn .ic{color:var(--warn)} .alert.info .ic{color:var(--info)}
+.alert .act{margin-left:auto}
+.pulse{animation:pulse 1.2s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.45}}
+/* ---------- grid / cards ---------- */
+.grid{display:grid;gap:14px;grid-template-columns:repeat(12,minmax(0,1fr))}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);padding:16px;min-width:0}
+.card h2{font-size:13px;text-transform:uppercase;letter-spacing:.7px;color:var(--muted);margin:0 0 12px;font-weight:650;display:flex;align-items:center;gap:8px}
+.card h2 .sp{margin-left:auto;text-transform:none;letter-spacing:0;font-weight:500;color:var(--faint);font-size:12.5px}
+.c-tank{grid-column:span 4}.c-pump{grid-column:span 4}.c-kpi{grid-column:span 4}
+.c-flow{grid-column:span 4}.c-quality{grid-column:span 4}.c-leak{grid-column:span 4}
+.c-chart{grid-column:span 8}.c-node{grid-column:span 4}
+.c-log{grid-column:span 7}.c-raw{grid-column:span 5}
+@media (max-width:1150px){.c-tank,.c-pump,.c-kpi,.c-flow,.c-quality,.c-leak,.c-node{grid-column:span 6}.c-chart,.c-log,.c-raw{grid-column:span 12}}
+@media (max-width:720px){.grid>*{grid-column:span 12!important}.wrap{padding:12px}
+  .tankwrap{flex-direction:column;align-items:stretch}.tanksvg{width:170px;align-self:center}
+  .modebtn small{display:none}.alert{flex-wrap:wrap}.alert .act{margin-left:0}.pill{padding:5px 9px}}
+body{overflow-x:hidden}
+.big{font-size:34px;font-weight:700;letter-spacing:-.5px;line-height:1.1}
+.big small{font-size:15px;font-weight:600;color:var(--muted);margin-left:3px}
+.label{font-size:12.5px;color:var(--muted)}
+.muted{color:var(--muted)} .faint{color:var(--faint)}
+.row{display:flex;align-items:center;gap:10px}
+.stack{display:flex;flex-direction:column;gap:10px}
+.kv{display:grid;grid-template-columns:1fr auto;gap:7px 12px;font-size:14px}
+.kv span:nth-child(odd){color:var(--muted)} .kv span:nth-child(even){font-weight:600;text-align:right;font-variant-numeric:tabular-nums}
+.badge{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:650;padding:3px 9px;border-radius:999px;background:var(--panel-2);border:1px solid var(--line);color:var(--muted)}
+.badge.ok{background:var(--ok-bg);color:var(--ok);border-color:transparent}
+.badge.warn{background:var(--warn-bg);color:var(--warn);border-color:transparent}
+.badge.bad{background:var(--bad-bg);color:var(--bad);border-color:transparent}
+.badge.info{background:var(--info-bg);color:var(--info);border-color:transparent}
+.num{font-variant-numeric:tabular-nums}
+/* ---------- tank ---------- */
+.tankwrap{display:flex;gap:16px;align-items:stretch}
+.tanksvg{width:190px;flex:none}
+.tankinfo{flex:1;display:flex;flex-direction:column;gap:12px;min-width:0}
+.wave{animation:wave 4s linear infinite}
+@keyframes wave{to{transform:translateX(-80px)}}
+.flowdash{stroke-dasharray:6 7;animation:dash .7s linear infinite}
+@keyframes dash{to{stroke-dashoffset:-13}}
+.spin{animation:spin 1s linear infinite;transform-box:fill-box;transform-origin:center}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.wave,.flowdash,.spin,.pulse{animation:none}}
+/* ---------- pump ---------- */
+.pumpstate{display:flex;align-items:center;gap:14px;padding:12px;border-radius:12px;background:var(--panel-2);border:1px solid var(--line)}
+.pumpicon{width:54px;height:54px;flex:none;border-radius:14px;display:grid;place-items:center;background:var(--line);color:var(--muted)}
+.pumpicon.on{background:color-mix(in srgb,var(--ok) 18%,transparent);color:var(--ok)}
+.pumpicon svg{width:32px;height:32px}
+.modes{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:14px}
+.modebtn{display:flex;flex-direction:column;align-items:center;gap:4px;padding:12px 6px;border-radius:12px;border:1.5px solid var(--line);background:var(--panel);cursor:pointer;font-weight:650;transition:border-color .15s,background .15s}
+.modebtn small{font-weight:500;color:var(--muted);font-size:11.5px;text-align:center}
+.modebtn svg{width:22px;height:22px}
+.modebtn:hover:not(:disabled){border-color:var(--accent)}
+.modebtn.active{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,var(--panel))}
+.modebtn.active.on{border-color:var(--ok);background:color-mix(in srgb,var(--ok) 12%,var(--panel))}
+.modebtn.active.off{border-color:var(--bad);background:color-mix(in srgb,var(--bad) 10%,var(--panel))}
+.modebtn:disabled{opacity:.45;cursor:not-allowed}
+.cmdstatus{margin-top:10px;font-size:13px;min-height:20px;color:var(--muted)}
+.why{margin-top:10px;padding:10px 12px;border-radius:10px;font-size:13.5px;background:var(--panel-2);border:1px dashed var(--line)}
+.leds{display:flex;gap:14px;margin-top:12px;flex-wrap:wrap}
+.led{display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--muted)}
+.led i{width:13px;height:13px;border-radius:50%;background:var(--line);border:1px solid color-mix(in srgb,var(--text) 15%,transparent)}
+.led.on i{box-shadow:0 0 10px 2px var(--c)}
+.led.on i{background:var(--c)}
+/* ---------- meters ---------- */
+.meter{height:8px;border-radius:99px;background:var(--line);overflow:hidden}
+.meter>i{display:block;height:100%;border-radius:99px;background:var(--accent);transition:width .5s}
+.qgrid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.qbox{padding:12px;border-radius:12px;background:var(--panel-2);border:1px solid var(--line);min-width:0}
+.qbox .v{font-size:24px;font-weight:700;font-variant-numeric:tabular-nums}
+.qbox .v small{font-size:13px;color:var(--muted);font-weight:600;margin-left:2px}
+.flowrow{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.spark{width:100%;height:44px;display:block;margin-top:6px}
+/* ---------- chart ---------- */
+.tabs{display:flex;gap:6px;flex-wrap:wrap}
+.tab{padding:5px 11px;border-radius:9px;border:1px solid var(--line);background:var(--panel);cursor:pointer;font-size:13px;color:var(--muted)}
+.tab.active{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:600}
+.chartbox{position:relative;height:280px;margin-top:12px}
+.chartbox canvas{width:100%;height:100%;display:block}
+.tip{position:absolute;pointer-events:none;background:var(--panel);border:1px solid var(--line);box-shadow:var(--shadow);border-radius:10px;padding:8px 10px;font-size:12.5px;display:none;white-space:nowrap;z-index:2}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12.5px;color:var(--muted);margin-top:8px}
+.legend i{display:inline-block;width:12px;height:3px;border-radius:2px;margin-right:6px;vertical-align:middle}
+.empty{position:absolute;inset:0;display:grid;place-items:center;color:var(--faint);font-size:14px;text-align:center;padding:20px}
+/* ---------- log / raw ---------- */
+.log{list-style:none;margin:0;padding:0;max-height:300px;overflow:auto;font-size:13.5px}
+.log li{display:grid;grid-template-columns:72px 18px 1fr;gap:8px;align-items:start;padding:7px 2px;border-bottom:1px solid var(--line)}
+.log li:last-child{border-bottom:0}
+.log time{color:var(--faint);font-variant-numeric:tabular-nums;font-size:12.5px;padding-top:1px}
+.log .d{width:9px;height:9px;border-radius:50%;margin-top:6px;background:var(--faint)}
+.log .d.ok{background:var(--ok)}.log .d.warn{background:var(--warn)}.log .d.bad{background:var(--bad)}.log .d.info{background:var(--info)}
+pre.raw{margin:0;max-height:300px;overflow:auto;font:12.5px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;background:var(--panel-2);border:1px solid var(--line);border-radius:10px;padding:12px;white-space:pre-wrap;word-break:break-all}
+/* ---------- modal ---------- */
+dialog{border:1px solid var(--line);border-radius:16px;background:var(--panel);color:var(--text);padding:0;max-width:520px;width:calc(100% - 24px);box-shadow:0 20px 60px rgba(0,0,0,.3)}
+dialog::backdrop{background:rgba(10,20,30,.45)}
+.dlg{padding:20px}
+.dlg h3{margin:0 0 4px;font-size:18px}
+.dlg p{margin:0 0 14px;color:var(--muted);font-size:14px}
+.field{display:flex;flex-direction:column;gap:5px;margin-bottom:12px}
+.field label{font-size:13px;font-weight:600}
+.field input{font:inherit;padding:9px 11px;border-radius:10px;border:1px solid var(--line);background:var(--panel-2);color:var(--text)}
+.field input:focus{outline:2px solid color-mix(in srgb,var(--accent) 45%,transparent);border-color:var(--accent)}
+.field small{color:var(--faint);font-size:12px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.btns{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-top:6px}
+.btn{padding:9px 16px;border-radius:10px;border:1px solid var(--line);background:var(--panel);cursor:pointer;font-weight:600}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.btn.danger{background:var(--bad);border-color:var(--bad);color:#fff}
+.btn.good{background:var(--ok);border-color:var(--ok);color:#fff}
+.check{display:flex;align-items:center;gap:8px;font-size:13.5px;margin-bottom:12px}
+footer{margin:18px 0 6px;color:var(--faint);font-size:12.5px;text-align:center}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <!-- ================= top bar ================= -->
+  <header class="top">
+    <div class="brand">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3C11 10 7 15 7 20a9 9 0 0 0 18 0c0-5-4-10-9-17z" fill="var(--water)"/><path d="M12 21a4 4 0 0 0 4 4" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" opacity=".8"/></svg>
+      <div><h1>AquaWatch</h1><small id="subtitle">Smart Water Tank &amp; Leak Monitoring</small></div>
+    </div>
+    <div class="pills" role="status" aria-live="polite">
+      <span class="pill" title="MQTT broker on the Raspberry Pi"><i class="dot" id="dotBroker"></i>Broker <b id="txtBroker">—</b></span>
+      <span class="pill" title="ESP32 node status (retained online/offline message)"><i class="dot" id="dotNode"></i>Node <b id="txtNode">—</b></span>
+      <span class="pill" title="Time since the last telemetry message"><i class="dot" id="dotData"></i>Data <b id="txtData">—</b></span>
+      <span class="pill" title="Wi-Fi signal at the ESP32"><svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true"><rect x="0" y="8" width="3" height="4" rx="1" id="sig1" fill="var(--line)"/><rect x="4.3" y="5.5" width="3" height="6.5" rx="1" id="sig2" fill="var(--line)"/><rect x="8.6" y="3" width="3" height="9" rx="1" id="sig3" fill="var(--line)"/><rect x="12.9" y="0" width="3" height="12" rx="1" id="sig4" fill="var(--line)"/></svg><b id="txtRssi">—</b></span>
+    </div>
+    <button class="iconbtn" id="btnTheme" title="Switch light / dark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
+    <button class="iconbtn" id="btnSettings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Settings</button>
+  </header>
+
+  <div id="alerts" aria-live="assertive"></div>
+
+  <main class="grid">
+
+    <!-- ================= tank ================= -->
+    <section class="card c-tank" aria-labelledby="hTank">
+      <h2 id="hTank">Tank level <span class="sp" id="tankUpdated"></span></h2>
+      <div class="tankwrap">
+        <svg class="tanksvg" viewBox="0 0 190 250" role="img" aria-label="Tank illustration">
+          <defs>
+            <clipPath id="tankClip"><rect x="40" y="20" width="110" height="200" rx="10"/></clipPath>
+            <linearGradient id="wgrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--water-2)"/><stop offset="1" stop-color="var(--water)"/></linearGradient>
+          </defs>
+          <!-- inlet pipe (top left) -->
+          <path d="M4 34 H52" stroke="var(--line)" stroke-width="9" stroke-linecap="round" fill="none"/>
+          <path id="inletFlow" d="M4 34 H52" stroke="var(--water-2)" stroke-width="3" stroke-linecap="round" fill="none" class="flowdash" opacity="0"/>
+          <!-- outlet pipe (bottom right) -->
+          <path d="M140 206 H186" stroke="var(--line)" stroke-width="9" stroke-linecap="round" fill="none"/>
+          <path id="outletFlow" d="M140 206 H186" stroke="var(--water-2)" stroke-width="3" stroke-linecap="round" fill="none" class="flowdash" opacity="0"/>
+          <!-- tank body -->
+          <rect x="40" y="20" width="110" height="200" rx="10" fill="var(--panel-2)"/>
+          <g clip-path="url(#tankClip)">
+            <g id="waterGroup" transform="translate(0,220)">
+              <rect x="30" y="6" width="140" height="210" fill="url(#wgrad)"/>
+              <path class="wave" d="M30 6 q10 -6 20 0 t20 0 t20 0 t20 0 t20 0 t20 0 t20 0 t20 0 t20 0 t20 0 V20 H30z" fill="url(#wgrad)"/>
+            </g>
+          </g>
+          <!-- thresholds -->
+          <line x1="40" x2="150" y1="40" y2="40" stroke="var(--bad)" stroke-dasharray="4 4" stroke-width="1.2" opacity=".75"/>
+          <text x="152" y="43" font-size="10" fill="var(--muted)">90%</text>
+          <line x1="40" x2="150" y1="160" y2="160" stroke="var(--warn)" stroke-dasharray="4 4" stroke-width="1.2" opacity=".85"/>
+          <text x="152" y="163" font-size="10" fill="var(--muted)">30%</text>
+          <rect x="40" y="20" width="110" height="200" rx="10" fill="none" stroke="var(--muted)" stroke-width="2.5" opacity=".55"/>
+          <!-- float switch at the top -->
+          <line x1="128" y1="20" x2="128" y2="34" stroke="var(--muted)" stroke-width="2"/>
+          <rect id="floatBody" x="121" y="32" width="14" height="10" rx="5" fill="var(--panel)" stroke="var(--muted)" stroke-width="1.5"/>
+          <!-- ultrasonic sensor -->
+          <rect x="82" y="12" width="26" height="10" rx="3" fill="var(--muted)"/>
+          <path id="usBeam" d="M95 24 L86 60 M95 24 L104 60" stroke="var(--info)" stroke-width="1.2" stroke-dasharray="2 3" opacity=".6"/>
+          <!-- level text -->
+          <text id="tankPctTxt" x="95" y="135" text-anchor="middle" font-size="28" font-weight="700" fill="var(--text)" style="paint-order:stroke" stroke="var(--panel)" stroke-width="4">—</text>
+          <!-- pump -->
+          <g transform="translate(4,226)">
+            <circle cx="16" cy="12" r="11" fill="var(--panel)" stroke="var(--muted)" stroke-width="2"/>
+            <g id="pumpRotor"><path d="M16 4 L18 12 L16 20 L14 12z M8 12 L16 10 L24 12 L16 14z" fill="var(--muted)"/></g>
+            <text x="32" y="16" font-size="11" fill="var(--muted)">pump</text>
+          </g>
+          <path d="M20 226 V40" stroke="var(--line)" stroke-width="3" fill="none"/>
+        </svg>
+        <div class="tankinfo">
+          <div><div class="big num" id="levelBig">—<small>%</small></div><div class="label" id="levelSub">Waiting for data…</div></div>
+          <div class="meter" aria-hidden="true"><i id="levelMeter" style="width:0"></i></div>
+          <div class="kv">
+            <span>Volume</span><span id="volTxt">—</span>
+            <span>Distance to water</span><span id="distTxt">—</span>
+            <span>Float switch</span><span id="floatTxt">—</span>
+            <span>Level sensor</span><span id="usTxt">—</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= pump control ================= -->
+    <section class="card c-pump" aria-labelledby="hPump">
+      <h2 id="hPump">Pump control <span class="sp" id="modeSince"></span></h2>
+      <div class="pumpstate">
+        <div class="pumpicon" id="pumpIcon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path id="pumpIconRotor" d="M12 5v14M5 12h14"/></svg></div>
+        <div style="min-width:0">
+          <div class="big" id="pumpTxt" style="font-size:26px">—</div>
+          <div class="label" id="pumpSub">—</div>
+        </div>
+        <span class="badge" id="modeBadge" style="margin-left:auto">—</span>
+      </div>
+      <div class="modes" role="group" aria-label="Pump mode">
+        <button class="modebtn" data-cmd="AUTO" id="mAUTO" disabled>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/></svg>AUTO<small>fill at ≤30 % until float full</small></button>
+        <button class="modebtn" data-cmd="ON" id="mON" disabled>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.8 0"/></svg>PUMP ON<small>manual, float still protects</small></button>
+        <button class="modebtn" data-cmd="OFF" id="mOFF" disabled>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>PUMP OFF<small>manual stop</small></button>
+      </div>
+      <div class="cmdstatus" id="cmdStatus" aria-live="polite"></div>
+      <div class="why" id="whyBox">Connect to the broker to control the pump.</div>
+      <div class="leds" aria-label="Indicator LEDs on the node">
+        <span class="led" id="led1" style="--c:#f2b632"><i></i>LED1 low</span>
+        <span class="led" id="led2" style="--c:#4ab7ff"><i></i>LED2 high</span>
+        <span class="led" id="led3" style="--c:#35d07f"><i></i>LED3 pump</span>
+        <span class="led" id="ledBuz" style="--c:#ff5a47"><i></i>Buzzer</span>
+      </div>
+    </section>
+
+    <!-- ================= KPIs ================= -->
+    <section class="card c-kpi" aria-labelledby="hKpi">
+      <h2 id="hKpi">Usage <span class="sp">tank capacity <span id="capTxt">—</span></span></h2>
+      <div class="qgrid">
+        <div class="qbox"><div class="label">Used today</div><div class="v" id="kToday">—<small>L</small></div><div class="faint" style="font-size:12px" id="kTodaySub">outlet meter since midnight</div></div>
+        <div class="qbox"><div class="label">Average daily use</div><div class="v" id="kAvg">—<small>L/day</small></div><div class="faint" style="font-size:12px" id="kAvgSub">needs ≥ 1 day of data</div></div>
+        <div class="qbox"><div class="label">Days of water left</div><div class="v" id="kDays">—</div><div class="faint" style="font-size:12px" id="kDaysSub">at the average daily use</div></div>
+        <div class="qbox"><div class="label">Refilled today</div><div class="v" id="kFilled">—<small>L</small></div><div class="faint" style="font-size:12px">inlet meter, today</div></div>
+      </div>
+      <div class="kv" style="margin-top:14px">
+        <span>Inlet total (since node boot)</span><span id="kInTot">—</span>
+        <span>Outlet total (since node boot)</span><span id="kOutTot">—</span>
+        <span>Pump runs today</span><span id="kRuns">—</span>
+      </div>
+    </section>
+
+    <!-- ================= flow ================= -->
+    <section class="card c-flow" aria-labelledby="hFlow">
+      <h2 id="hFlow">Flow <span class="sp">YF-S401 meters</span></h2>
+      <div class="flowrow">
+        <div class="qbox"><div class="label">Inlet (pump → tank)</div><div class="v" id="fIn">—<small>L/min</small></div><canvas class="spark" id="sparkIn"></canvas></div>
+        <div class="qbox"><div class="label">Outlet (tank → tap)</div><div class="v" id="fOut">—<small>L/min</small></div><canvas class="spark" id="sparkOut"></canvas></div>
+      </div>
+      <div class="kv" style="margin-top:12px">
+        <span>Net flow into tank</span><span id="fNet">—</span>
+        <span>Meter range</span><span>0.3 – 6 L/min</span>
+      </div>
+    </section>
+
+    <!-- ================= water quality ================= -->
+    <section class="card c-quality" aria-labelledby="hQ">
+      <h2 id="hQ">Water quality</h2>
+      <div class="qgrid">
+        <div class="qbox"><div class="label">TDS</div><div class="v" id="qTds">—<small>ppm</small></div><span class="badge" id="qTdsB">—</span></div>
+        <div class="qbox"><div class="label">Turbidity (sensor V)</div><div class="v" id="qTurb">—<small>V</small></div><span class="badge" id="qTurbB">—</span></div>
+        <div class="qbox"><div class="label">Water temp (probe 1)</div><div class="v" id="qT1">—<small>°C</small></div></div>
+        <div class="qbox"><div class="label">Probe 2</div><div class="v" id="qT2">—<small>°C</small></div></div>
+      </div>
+      <p class="faint" style="font-size:12px;margin:10px 0 0">TDS is temperature-compensated with probe 1. TDS shows dissolved substances only; it does not by itself prove the water is safe. Turbidity: ≈4.1 V means clear water, lower means cloudier.</p>
+    </section>
+
+    <!-- ================= leak ================= -->
+    <section class="card c-leak" aria-labelledby="hLeak">
+      <h2 id="hLeak">Leak detection</h2>
+      <div class="pumpstate">
+        <div class="pumpicon" id="leakIcon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3c-3 4.5-6 8-6 11a6 6 0 0 0 12 0c0-3-3-6.5-6-11z"/></svg></div>
+        <div><div class="big" id="leakTxt" style="font-size:24px">—</div><div class="label" id="leakSub">Baseline rule: outlet ≥ 1 L/min for 60 s</div></div>
+      </div>
+      <div style="margin-top:14px">
+        <div class="row" style="justify-content:space-between"><span class="label">Continuous outflow ≥ 1 L/min</span><span class="num" id="leakTimer" style="font-weight:600">0 s / 60 s</span></div>
+        <div class="meter" style="margin-top:6px"><i id="leakMeter" style="width:0;background:var(--warn)"></i></div>
+      </div>
+      <div class="kv" style="margin-top:12px">
+        <span>Leak alerts today</span><span id="leakCount">0</span>
+        <span>Last alert</span><span id="leakLast">—</span>
+      </div>
+    </section>
+
+    <!-- ================= chart ================= -->
+    <section class="card c-chart" aria-labelledby="hChart">
+      <h2 id="hChart">History <span class="sp" id="histInfo"></span></h2>
+      <div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:8px">
+        <div class="tabs" id="metricTabs" role="tablist">
+          <button class="tab active" data-m="level">Level</button>
+          <button class="tab" data-m="flow">Flow</button>
+          <button class="tab" data-m="tds">TDS</button>
+          <button class="tab" data-m="turb">Turbidity</button>
+          <button class="tab" data-m="temp">Temperature</button>
+        </div>
+        <div class="tabs" id="rangeTabs">
+          <button class="tab" data-r="900">15 min</button>
+          <button class="tab active" data-r="3600">1 h</button>
+          <button class="tab" data-r="21600">6 h</button>
+          <button class="tab" data-r="86400">24 h</button>
+        </div>
+      </div>
+      <div class="chartbox"><canvas id="chart"></canvas><div class="tip" id="tip"></div><div class="empty" id="chartEmpty">No data in this time range yet.<br>History builds up while this page is open (kept in this browser).</div></div>
+      <div class="legend" id="legend"></div>
+    </section>
+
+    <!-- ================= node / system ================= -->
+    <section class="card c-node" aria-labelledby="hNode">
+      <h2 id="hNode">Node &amp; safety</h2>
+      <div class="kv">
+        <span>Tank ID</span><span id="nTank">—</span>
+        <span>Startup relay lock</span><span id="nLock">—</span>
+        <span>Filling cycle</span><span id="nFill">—</span>
+        <span>Low level (≤30 %)</span><span id="nLow">—</span>
+        <span>High level (≥90 %)</span><span id="nHigh">—</span>
+        <span>Wi-Fi signal</span><span id="nRssi">—</span>
+        <span>Last message</span><span id="nLast">—</span>
+        <span>Messages received</span><span id="nCount">0</span>
+      </div>
+      <div class="btns" style="justify-content:flex-start;margin-top:14px">
+        <button class="btn" id="btnCsv">Export history (CSV)</button>
+        <button class="btn" id="btnClear">Clear history</button>
+      </div>
+    </section>
+
+    <!-- ================= events ================= -->
+    <section class="card c-log" aria-labelledby="hLog">
+      <h2 id="hLog">Event log <span class="sp" id="logCount"></span></h2>
+      <ul class="log" id="log"></ul>
+    </section>
+
+    <!-- ================= raw ================= -->
+    <section class="card c-raw" aria-labelledby="hRaw">
+      <h2 id="hRaw">Latest telemetry (raw JSON) <span class="sp" id="rawTopic"></span></h2>
+      <pre class="raw" id="raw">—</pre>
+    </section>
+  </main>
+
+  <footer>AquaWatch · Team 1 · CMU-Africa 04-645 Internet of Things · live data over MQTT/WebSockets from the Raspberry Pi gateway</footer>
+</div>
+
+<!-- ================= settings dialog ================= -->
+<dialog id="dlgSettings">
+  <form method="dialog" class="dlg" id="frmSettings">
+    <h3>Connection settings</h3>
+    <p>The dashboard connects straight to the Mosquitto broker on the Raspberry Pi over MQTT/WebSockets.</p>
+    <div class="field"><label for="sUrl">Broker WebSocket URL</label><input id="sUrl" placeholder="ws://192.168.45.121:9001" required><small>The Pi's IP and its Mosquitto websockets listener (see the setup notes).</small></div>
+    <div class="two">
+      <div class="field"><label for="sUser">Username</label><input id="sUser" autocomplete="username"></div>
+      <div class="field"><label for="sPass">Password</label><input id="sPass" type="password" autocomplete="current-password"></div>
+    </div>
+    <label class="check"><input type="checkbox" id="sRemember"> Remember the password in this browser</label>
+    <div class="two">
+      <div class="field"><label for="sBase">Topic prefix</label><input id="sBase" placeholder="water-monitoring/tank"></div>
+      <div class="field"><label for="sCap">Tank capacity (litres)</label><input id="sCap" type="number" min="1" step="0.5"></div>
+    </div>
+    <label class="check"><input type="checkbox" id="sConfirm"> Ask for confirmation before manual pump ON / OFF</label>
+    <div class="btns">
+      <button type="button" class="btn" id="btnDemo">Run demo (simulated)</button>
+      <button type="button" class="btn" id="btnCancel">Cancel</button>
+      <button type="submit" class="btn primary" id="btnSave">Save &amp; connect</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- ================= confirm dialog ================= -->
+<dialog id="dlgConfirm">
+  <form method="dialog" class="dlg">
+    <h3 id="cTitle">Turn the pump on?</h3>
+    <p id="cBody"></p>
+    <div class="btns">
+      <button value="no" class="btn">Cancel</button>
+      <button value="yes" class="btn primary" id="cYes">Confirm</button>
+    </div>
+  </form>
+</dialog>
+
+<script>
+"use strict";
+/* =====================================================================================
+   AquaWatch dashboard
+   Data source : MQTT over WebSockets to Mosquitto on the Raspberry Pi
+     subscribe  <prefix>/telemetry   JSON from the ESP32 every ~5 s
+                <prefix>/status      "online" / "offline" (retained, last will)
+     publish    <prefix>/pump/command  "ON" | "OFF" | "AUTO"
+   History is kept in this browser (localStorage, last 24 h).
+   ===================================================================================== */
+const LOW = 30, HIGH = 90;               // firmware thresholds
+const LEAK_LPM = 1.0, LEAK_S = 60;       // firmware baseline leak rule
+const STALE_S = 15, LOST_S = 60;
+const HIST_MAX_S = 86400;
+const $ = id => document.getElementById(id);
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('aquawatch.' + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem('aquawatch.' + k, JSON.stringify(v)); } catch (e) {} },
+  del(k) { try { localStorage.removeItem('aquawatch.' + k); } catch (e) {} }
+};
+
+// ------------------------------------------------------------------ settings
+const defaultHost = (location.hostname && location.protocol.startsWith('http')) ? location.hostname : '192.168.45.121';
+const qs = new URLSearchParams(location.search);
+let cfg = Object.assign({
+  url: `ws://${defaultHost}:9001`, user: 'dashboard', pass: '', remember: false,
+  base: 'water-monitoring/tank', capacity: 20, confirm: true
+}, store.get('cfg', {}));
+if (qs.get('broker')) cfg.url = qs.get('broker');
+let sessionPass = cfg.pass || '';
+const T = () => ({ tele: cfg.base + '/telemetry', status: cfg.base + '/status', cmd: cfg.base + '/pump/command' });
+
+// ------------------------------------------------------------------ state
+let client = null, brokerState = 'idle', demo = false, demoTimer = null;
+let nodeStatus = null;           // 'online' | 'offline' | null
+let last = null, lastRx = 0, msgCount = 0;
+let hist = store.get('hist', []);                    // [t, level, in, out, tds, turb, t1, t2, pump]
+let events = store.get('events', []);                // {t, level, text}
+let day = store.get('day', null);                    // daily accounting
+let days = store.get('days', []);                    // [{date, used, filled}]
+let highFlowSince = 0;
+let pendingCmd = null;
+let modeSince = 0;
+
+function prune() { const cut = Date.now() - HIST_MAX_S * 1000; while (hist.length && hist[0][0] < cut) hist.shift(); }
+prune();
+
+// ------------------------------------------------------------------ helpers
+const fmt = (v, d = 1) => (v === null || v === undefined || Number.isNaN(v)) ? '—' : Number(v).toFixed(d);
+const isNum = v => typeof v === 'number' && !Number.isNaN(v);
+const hhmm = t => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+const ago = s => s < 60 ? `${Math.round(s)} s ago` : s < 3600 ? `${Math.round(s / 60)} min ago` : `${(s / 3600).toFixed(1)} h ago`;
+const todayKey = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+function setDot(el, cls) { el.className = 'dot' + (cls ? ' ' + cls : ''); }
+function badge(el, cls, text) { el.className = 'badge' + (cls ? ' ' + cls : ''); el.textContent = text; }
+function css(v) { return getComputedStyle(document.documentElement).getPropertyValue(v).trim(); }
+
+function logEvent(level, text, t = Date.now()) {
+  events.unshift({ t, level, text });
+  if (events.length > 200) events.length = 200;
+  store.set('events', events);
+  renderLog();
+}
+
+// ------------------------------------------------------------------ MQTT
+function loadMqttLib() {
+  return new Promise((resolve, reject) => {
+    if (window.mqtt) return resolve();
+    const tryLoad = (src, next) => {
+      const s = document.createElement('script');
+      s.src = src; s.onload = () => resolve(); s.onerror = next;
+      document.head.appendChild(s);
+    };
+    // 1) local copy next to this file (works without internet), 2) CDN
+    tryLoad('mqtt.min.js', () => tryLoad('https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js',
+      () => reject(new Error('Could not load the MQTT library (mqtt.min.js). Put mqtt.min.js next to this file or give the browser internet access.'))));
+  });
+}
+
+async function connect() {
+  stopDemo();
+  if (client) { try { client.end(true); } catch (e) {} client = null; }
+  setBroker('connecting');
+  try { await loadMqttLib(); } catch (e) { setBroker('error', e.message); return; }
+  const id = 'aquawatch-dash-' + Math.random().toString(16).slice(2, 8);
+  client = mqtt.connect(cfg.url, {
+    clientId: id, username: cfg.user || undefined, password: sessionPass || undefined,
+    reconnectPeriod: 4000, connectTimeout: 8000, clean: true, keepalive: 30
+  });
+  client.on('connect', () => {
+    setBroker('connected');
+    client.subscribe([T().tele, T().status], { qos: 0 });
+    logEvent('ok', `Connected to broker ${cfg.url}`);
+  });
+  client.on('reconnect', () => setBroker('connecting'));
+  client.on('close', () => { if (brokerState === 'connected') logEvent('warn', 'Broker connection lost – retrying'); if (brokerState !== 'error') setBroker('offline'); });
+  client.on('error', err => {
+    const m = String(err && err.message || err);
+    const hint = /not authorized|bad user/i.test(m) ? 'username or password rejected' : m;
+    setBroker('error', hint);
+    logEvent('bad', 'Broker error: ' + hint);
+  });
+  client.on('message', (topic, payload) => {
+    const text = payload.toString();
+    if (topic === T().status) return onStatus(text.trim());
+    if (topic === T().tele) {
+      try { onTelemetry(JSON.parse(text), topic); }
+      catch (e) { logEvent('warn', 'Telemetry was not valid JSON'); }
+    }
+  });
+}
+
+function setBroker(state, detail) {
+  brokerState = state;
+  const map = { idle: ['', 'not set up'], connecting: ['warn', 'connecting…'], connected: ['ok', 'connected'], offline: ['bad', 'offline'], error: ['bad', 'error'], demo: ['info', 'demo'] };
+  const [cls, txt] = map[state] || ['', state];
+  setDot($('dotBroker'), cls);
+  $('txtBroker').textContent = txt;
+  $('txtBroker').parentElement.title = detail ? detail : 'MQTT broker on the Raspberry Pi';
+  brokerDetail = detail || '';
+  renderAlerts(); renderPump();
+}
+let brokerDetail = '';
+
+function sendCommand(cmd) {
+  if (demo) { demoCommand(cmd); }
+  else {
+    if (!client || brokerState !== 'connected') return;
+    client.publish(T().cmd, cmd, { qos: 1 });
+  }
+  pendingCmd = { cmd, t: Date.now() };
+  logEvent('info', `Command sent: ${cmd}`);
+  renderPump();
+}
+
+async function askCommand(cmd) {
+  const needs = cfg.confirm && (cmd === 'ON' || cmd === 'OFF');
+  if (!needs) return sendCommand(cmd);
+  const lvl = last && isNum(last.water_level_percent) ? `${fmt(last.water_level_percent, 0)} %` : 'unknown';
+  $('cTitle').textContent = cmd === 'ON' ? 'Turn the pump ON (manual)?' : 'Turn the pump OFF (manual)?';
+  $('cBody').textContent = cmd === 'ON'
+    ? `The pump will run until you press PUMP OFF or AUTO. The float switch and the level-sensor check still stop it automatically. Current level: ${lvl}.`
+    : `The pump stays off, even when the tank is low, until you choose AUTO or PUMP ON. Current level: ${lvl}.`;
+  $('cYes').className = 'btn ' + (cmd === 'ON' ? 'good' : 'danger');
+  const dlg = $('dlgConfirm');
+  dlg.returnValue = '';
+  dlg.showModal();
+  dlg.addEventListener('close', function h() { dlg.removeEventListener('close', h); if (dlg.returnValue === 'yes') sendCommand(cmd); });
+}
+
+// ------------------------------------------------------------------ incoming data
+function onStatus(s) {
+  const prev = nodeStatus;
+  nodeStatus = s.toLowerCase();
+  if (prev !== nodeStatus) logEvent(nodeStatus === 'online' ? 'ok' : 'bad', `ESP32 node ${nodeStatus}`);
+  renderStatus(); renderAlerts();
+}
+
+function onTelemetry(d) {
+  const now = Date.now();
+  const prev = last;
+  last = d; lastRx = now; msgCount++;
+  if (nodeStatus !== 'online' && !demo) { nodeStatus = 'online'; }
+
+  // ---- events from state changes
+  if (prev) {
+    if (prev.pump_on !== d.pump_on) logEvent(d.pump_on ? 'ok' : 'info', `Pump ${d.pump_on ? 'started' : 'stopped'} (${d.pump_mode})`);
+    if (prev.pump_mode !== d.pump_mode) { logEvent('info', `Mode changed to ${d.pump_mode}`); modeSince = now; }
+    if (prev.leak_suspected !== d.leak_suspected) {
+      logEvent(d.leak_suspected ? 'bad' : 'ok', d.leak_suspected ? 'LEAK SUSPECTED – outlet ≥ 1 L/min for 60 s' : 'Leak cleared – outlet flow stopped');
+      if (d.leak_suspected) { dayAcc().leaks++; dayAcc().lastLeak = now; saveDay(); notifyLeak(); }
+    }
+    if (prev.float_full !== d.float_full) logEvent(d.float_full ? 'warn' : 'info', d.float_full ? 'Float switch: tank FULL – pump blocked' : 'Float switch released');
+    if (prev.level_valid !== d.level_valid) logEvent(d.level_valid ? 'ok' : 'bad', d.level_valid ? 'Level sensor OK again' : 'Level sensor invalid – pump stopped for safety');
+    if (prev.control_enabled !== d.control_enabled && d.control_enabled) logEvent('ok', 'Startup lock released – automatic control enabled');
+    if (prev.filling !== d.filling && d.filling) logEvent('info', 'Filling cycle started (level ≤ 30 %)');
+    if (!prev.pump_on && d.pump_on) { dayAcc().runs++; saveDay(); }
+  } else {
+    modeSince = now;
+    logEvent('ok', `First telemetry from ${d.tank_id || 'node'}`);
+  }
+
+  // ---- daily accounting from the node's running totals (handles node reboots)
+  accountTotals(d);
+
+  // ---- local leak timer (mirrors the firmware rule)
+  if (isNum(d.outlet_flow_lpm) && d.outlet_flow_lpm >= LEAK_LPM) { if (!highFlowSince) highFlowSince = now; }
+  else highFlowSince = 0;
+
+  // ---- history
+  hist.push([now, numOrNull(d.water_level_percent), numOrNull(d.inlet_flow_lpm), numOrNull(d.outlet_flow_lpm),
+             numOrNull(d.tds_ppm), numOrNull(d.turbidity_voltage), numOrNull(d.temperature_1_c ?? d.temperature_c),
+             numOrNull(d.temperature_2_c), d.pump_on ? 1 : 0]);
+  prune();
+  if (!onTelemetry.saveT || now - onTelemetry.saveT > 20000) { onTelemetry.saveT = now; store.set('hist', hist); }
+
+  // ---- command confirmation
+  if (pendingCmd) {
+    const want = { ON: 'MANUAL_ON', OFF: 'MANUAL_OFF', AUTO: 'AUTO' }[pendingCmd.cmd];
+    if (d.pump_mode === want) { logEvent('ok', `Node confirmed ${want}`); pendingCmd = null; }
+  }
+  $('raw').textContent = JSON.stringify(d, null, 2);
+  $('rawTopic').textContent = demo ? 'simulated' : T().tele;
+  renderAll();
+}
+const numOrNull = v => isNum(v) ? v : null;
+
+function dayAcc() {
+  const k = todayKey();
+  if (!day || day.date !== k) {
+    if (day) { days.push({ date: day.date, used: day.used, filled: day.filled }); days = days.slice(-14); store.set('days', days); }
+    day = { date: k, used: 0, filled: 0, lastIn: null, lastOut: null, runs: 0, leaks: 0, lastLeak: 0, first: Date.now() };
+  }
+  if (!day.first) day.first = Date.now();
+  return day;
+}
+function saveDay() { store.set('day', day); }
+function accountTotals(d) {
+  const a = dayAcc();
+  if (isNum(d.outlet_total_l)) {
+    if (a.lastOut !== null && d.outlet_total_l >= a.lastOut) a.used += d.outlet_total_l - a.lastOut;
+    a.lastOut = d.outlet_total_l;                    // a drop means the node rebooted: start again from here
+  }
+  if (isNum(d.inlet_total_l)) {
+    if (a.lastIn !== null && d.inlet_total_l >= a.lastIn) a.filled += d.inlet_total_l - a.lastIn;
+    a.lastIn = d.inlet_total_l;
+  }
+  saveDay();
+}
+
+// ------------------------------------------------------------------ rendering
+function renderAll() { renderStatus(); renderTank(); renderPump(); renderKpi(); renderFlow(); renderQuality(); renderLeak(); renderNode(); renderAlerts(); drawChart(); }
+
+function renderStatus() {
+  const age = lastRx ? (Date.now() - lastRx) / 1000 : Infinity;
+  if (!lastRx) { setDot($('dotData'), ''); $('txtData').textContent = 'none yet'; }
+  else if (age < STALE_S) { setDot($('dotData'), 'ok'); $('txtData').textContent = 'live'; }
+  else if (age < LOST_S) { setDot($('dotData'), 'warn'); $('txtData').textContent = `stale ${Math.round(age)} s`; }
+  else { setDot($('dotData'), 'bad'); $('txtData').textContent = `lost ${ago(age)}`; }
+
+  let ns = nodeStatus;
+  if (demo) ns = 'online';
+  setDot($('dotNode'), ns === 'online' ? (age < LOST_S ? 'ok' : 'warn') : ns === 'offline' ? 'bad' : '');
+  $('txtNode').textContent = ns || 'unknown';
+
+  const r = last && isNum(last.rssi_dbm) ? last.rssi_dbm : null;
+  const bars = r === null ? 0 : r >= -55 ? 4 : r >= -65 ? 3 : r >= -75 ? 2 : 1;
+  for (let i = 1; i <= 4; i++) $('sig' + i).setAttribute('fill', i <= bars ? (bars <= 1 ? css('--bad') : bars === 2 ? css('--warn') : css('--ok')) : css('--line'));
+  $('txtRssi').textContent = r === null ? '—' : `${r} dBm`;
+  $('subtitle').textContent = (last && last.tank_id ? last.tank_id + ' · ' : '') + (demo ? 'DEMO – simulated data' : 'Smart Water Tank & Leak Monitoring');
+}
+
+function renderTank() {
+  const d = last || {};
+  const valid = d.level_valid !== false && isNum(d.water_level_percent);
+  const pct = valid ? Math.max(0, Math.min(100, d.water_level_percent)) : 0;
+  // water group: tank inner spans y=20..220 (200 px)
+  $('waterGroup').setAttribute('transform', `translate(0,${220 - pct * 2 - 6})`);
+  $('waterGroup').style.opacity = valid ? 1 : .25;
+  $('tankPctTxt').textContent = valid ? `${Math.round(pct)}%` : (last ? 'ERR' : '—');
+  $('levelBig').innerHTML = valid ? `${fmt(pct, 1)}<small>%</small>` : (last ? `<span style="color:var(--bad)">Sensor error</span>` : '—<small>%</small>');
+  const m = $('levelMeter');
+  m.style.width = pct + '%';
+  m.style.background = !valid ? 'var(--line)' : pct <= LOW ? 'var(--warn)' : pct >= HIGH ? 'var(--info)' : 'var(--ok)';
+  $('levelSub').textContent = !last ? 'Waiting for data…' : !valid ? 'Ultrasonic level invalid – pump held off for safety'
+    : pct <= LOW ? 'Low – refill threshold reached' : pct >= HIGH ? 'High – getting full' : 'Normal range';
+  const cap = Number(cfg.capacity) || 0;
+  $('volTxt').textContent = valid && cap ? `${fmt(cap * pct / 100, 1)} L of ${cap} L` : '—';
+  $('distTxt').textContent = isNum(d.distance_cm) ? `${fmt(d.distance_cm, 1)} cm` : '—';
+  $('floatTxt').innerHTML = !last ? '—' : d.float_full ? '<span class="badge warn">FULL</span>' : '<span class="badge ok">not full</span>';
+  $('usTxt').innerHTML = !last ? '—' : valid ? '<span class="badge ok">valid</span>' : '<span class="badge bad">invalid</span>';
+  $('floatBody').setAttribute('fill', d.float_full ? css('--warn') : css('--panel'));
+  $('floatBody').setAttribute('transform', d.float_full ? 'translate(0,-8)' : '');
+  $('inletFlow').setAttribute('opacity', isNum(d.inlet_flow_lpm) && d.inlet_flow_lpm > 0.05 ? 1 : 0);
+  $('outletFlow').setAttribute('opacity', isNum(d.outlet_flow_lpm) && d.outlet_flow_lpm > 0.05 ? 1 : 0);
+  $('pumpRotor').setAttribute('class', d.pump_on ? 'spin' : '');
+  $('tankUpdated').textContent = lastRx ? 'updated ' + hhmm(lastRx) : '';
+}
+
+function renderPump() {
+  const d = last || {};
+  const connected = demo || brokerState === 'connected';
+  const mode = d.pump_mode || null;
+  ['AUTO', 'ON', 'OFF'].forEach(c => {
+    const b = $('m' + c);
+    b.disabled = !connected;
+    const active = (c === 'AUTO' && mode === 'AUTO') || (c === 'ON' && mode === 'MANUAL_ON') || (c === 'OFF' && mode === 'MANUAL_OFF');
+    b.className = 'modebtn' + (active ? ' active' + (c === 'ON' ? ' on' : c === 'OFF' ? ' off' : '') : '');
+    b.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
+  $('pumpTxt').textContent = !last ? '—' : d.pump_on ? 'RUNNING' : 'STOPPED';
+  $('pumpTxt').style.color = !last ? '' : d.pump_on ? 'var(--ok)' : 'var(--text)';
+  $('pumpIcon').className = 'pumpicon' + (d.pump_on ? ' on' : '');
+  $('pumpSub').textContent = !last ? 'no data' : d.pump_on ? `inlet ${fmt(d.inlet_flow_lpm, 2)} L/min` : 'relay off';
+  const mb = $('modeBadge');
+  if (!mode) badge(mb, '', '—');
+  else badge(mb, mode === 'AUTO' ? 'info' : mode === 'MANUAL_ON' ? 'ok' : 'bad', mode.replace('_', ' '));
+  $('modeSince').textContent = modeSince && last ? 'mode since ' + new Date(modeSince).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+
+  // explanation of what the pump is doing and why
+  let why = '';
+  if (!connected) why = brokerState === 'error' ? `Cannot reach the broker: ${brokerDetail}. Check Settings.`
+    : (brokerState === 'offline' || brokerState === 'connecting') ? 'Pump buttons are disabled until the dashboard is connected to the broker.'
+    : 'Connect to the broker to control the pump.';
+  else if (!last) why = 'Connected. Waiting for the first telemetry from the ESP32…';
+  else {
+    const blockers = [];
+    if (d.float_full) blockers.push('the float switch reports FULL');
+    if (d.level_valid === false) blockers.push('the level sensor reading is invalid');
+    if (d.control_enabled === false) blockers.push('the startup relay lock is active');
+    if (mode === 'AUTO') {
+      why = d.pump_on ? 'AUTO: filling cycle active – the pump stops when the float switch reports full.'
+        : d.filling ? 'AUTO: filling cycle requested' + (blockers.length ? ' but blocked because ' + blockers.join(' and ') + '.' : '.')
+        : `AUTO: idle. Filling starts automatically when the level falls to ${LOW} % or below.`;
+    } else if (mode === 'MANUAL_ON') {
+      why = d.pump_on ? 'Manual ON: pump running. The float switch will still stop it when the tank is full.'
+        : 'Manual ON requested, but the pump is held off because ' + (blockers.join(' and ') || 'of a safety interlock') + '.';
+    } else if (mode === 'MANUAL_OFF') {
+      why = 'Manual OFF: the pump stays off, even when the tank is low. Choose AUTO to resume automatic filling.';
+    }
+  }
+  $('whyBox').textContent = why;
+
+  let cs = '';
+  if (pendingCmd) {
+    const s = (Date.now() - pendingCmd.t) / 1000;
+    cs = s < 12 ? `⏳ Sent "${pendingCmd.cmd}" – waiting for the node to confirm…` : `⚠ No confirmation for "${pendingCmd.cmd}" after ${Math.round(s)} s – is the node online?`;
+  }
+  $('cmdStatus').textContent = cs;
+
+  // indicator LEDs on the node (derived from telemetry, same logic as the firmware)
+  const setLed = (id, on) => $(id).classList.toggle('on', !!on);
+  setLed('led1', d.low_level); setLed('led2', d.high_level); setLed('led3', d.pump_on);
+  setLed('ledBuz', d.leak_suspected && (Math.floor(Date.now() / 500) % 2 === 0));
+}
+
+function renderKpi() {
+  const a = day && day.date === todayKey() ? day : null;
+  $('capTxt').textContent = `${cfg.capacity} L`;
+  $('kToday').innerHTML = `${a ? fmt(a.used, 1) : '—'}<small>L</small>`;
+  $('kFilled').innerHTML = `${a ? fmt(a.filled, 1) : '—'}<small>L</small>`;
+  const full = days.filter(x => x.used > 0);
+  const avg = full.length ? full.reduce((s, x) => s + x.used, 0) / full.length : null;
+  $('kAvg').innerHTML = `${avg !== null ? fmt(avg, 1) : '—'}<small>L/day</small>`;
+  $('kAvgSub').textContent = full.length ? `over the last ${full.length} day${full.length > 1 ? 's' : ''}` : 'needs ≥ 1 full day of data';
+  // days remaining: current volume / average use (or today's projected use)
+  let rate = avg;
+  if (!rate && a && a.used > 0 && a.first) {
+    const span = Date.now() - a.first;                 // only time actually observed today
+    if (span >= 3600000) rate = a.used / (span / 86400000);
+  }
+  const d = last || {};
+  const vol = isNum(d.water_level_percent) && d.level_valid !== false ? cfg.capacity * d.water_level_percent / 100 : null;
+  $('kDays').textContent = vol !== null && rate ? fmt(vol / rate, 1) : '—';
+  $('kDaysSub').textContent = rate ? (avg ? 'at the average daily use' : "at today's rate so far") : 'needs ≥ 1 h of usage data';
+  $('kTodaySub').textContent = a && a.first ? `outlet meter, since ${new Date(a.first).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : 'outlet meter, today';
+  $('kInTot').textContent = isNum(d.inlet_total_l) ? `${fmt(d.inlet_total_l, 2)} L` : '—';
+  $('kOutTot').textContent = isNum(d.outlet_total_l) ? `${fmt(d.outlet_total_l, 2)} L` : '—';
+  $('kRuns').textContent = a ? a.runs : '—';
+}
+
+function renderFlow() {
+  const d = last || {};
+  $('fIn').innerHTML = `${fmt(d.inlet_flow_lpm, 2)}<small>L/min</small>`;
+  $('fOut').innerHTML = `${fmt(d.outlet_flow_lpm, 2)}<small>L/min</small>`;
+  const net = isNum(d.inlet_flow_lpm) && isNum(d.outlet_flow_lpm) ? d.inlet_flow_lpm - d.outlet_flow_lpm : null;
+  $('fNet').textContent = net === null ? '—' : `${net >= 0 ? '+' : ''}${fmt(net, 2)} L/min`;
+  const cut = Date.now() - 600000;
+  const pts = hist.filter(p => p[0] >= cut);
+  spark($('sparkIn'), pts.map(p => [p[0], p[2]]), css('--ok'));
+  spark($('sparkOut'), pts.map(p => [p[0], p[3]]), css('--water'));
+}
+
+function renderQuality() {
+  const d = last || {};
+  $('qTds').innerHTML = `${fmt(d.tds_ppm, 0)}<small>ppm</small>`;
+  const t = d.tds_ppm;
+  if (!isNum(t)) badge($('qTdsB'), '', '—');
+  else if (t < 300) badge($('qTdsB'), 'ok', 'Excellent');
+  else if (t < 600) badge($('qTdsB'), 'ok', 'Good');
+  else if (t < 900) badge($('qTdsB'), 'warn', 'Fair');
+  else if (t < 1200) badge($('qTdsB'), 'bad', 'Poor');
+  else badge($('qTdsB'), 'bad', 'Unacceptable');
+  $('qTurb').innerHTML = `${fmt(d.turbidity_voltage, 2)}<small>V</small>`;
+  const v = d.turbidity_voltage;
+  if (!isNum(v)) badge($('qTurbB'), '', '—');
+  else if (v >= 4.0) badge($('qTurbB'), 'ok', 'Clear');
+  else if (v >= 3.5) badge($('qTurbB'), 'warn', 'Slightly cloudy');
+  else if (v >= 2.5) badge($('qTurbB'), 'bad', 'Cloudy');
+  else badge($('qTurbB'), 'bad', 'Very cloudy');
+  $('qT1').innerHTML = `${fmt(d.temperature_1_c ?? d.temperature_c, 1)}<small>°C</small>`;
+  $('qT2').innerHTML = `${fmt(d.temperature_2_c, 1)}<small>°C</small>`;
+}
+
+function renderLeak() {
+  const d = last || {};
+  const leak = !!d.leak_suspected;
+  $('leakTxt').textContent = !last ? '—' : leak ? 'LEAK SUSPECTED' : 'No leak detected';
+  $('leakTxt').style.color = leak ? 'var(--bad)' : !last ? '' : 'var(--ok)';
+  $('leakIcon').className = 'pumpicon' + (leak ? ' pulse' : '');
+  $('leakIcon').style.color = leak ? 'var(--bad)' : last ? 'var(--ok)' : '';
+  $('leakIcon').style.background = leak ? 'var(--bad-bg)' : last ? 'var(--ok-bg)' : '';
+  const s = highFlowSince ? Math.min(LEAK_S, (Date.now() - highFlowSince) / 1000) : 0;
+  $('leakTimer').textContent = `${Math.round(s)} s / ${LEAK_S} s`;
+  $('leakMeter').style.width = (leak ? 100 : s / LEAK_S * 100) + '%';
+  $('leakMeter').style.background = leak ? 'var(--bad)' : 'var(--warn)';
+  const a = day && day.date === todayKey() ? day : null;
+  $('leakCount').textContent = a ? a.leaks : 0;
+  $('leakLast').textContent = a && a.lastLeak ? hhmm(a.lastLeak) : '—';
+}
+
+function renderNode() {
+  const d = last || {};
+  const yn = (v, yes = 'yes', no = 'no') => v === undefined ? '—' : v ? yes : no;
+  $('nTank').textContent = d.tank_id || '—';
+  $('nLock').innerHTML = d.control_enabled === undefined ? '—' : d.control_enabled ? '<span class="badge ok">released</span>' : '<span class="badge warn">locked</span>';
+  $('nFill').textContent = yn(d.filling, 'active', 'idle');
+  $('nLow').textContent = yn(d.low_level);
+  $('nHigh').textContent = yn(d.high_level);
+  $('nRssi').textContent = isNum(d.rssi_dbm) ? `${d.rssi_dbm} dBm` : '—';
+  $('nLast').textContent = lastRx ? `${hhmm(lastRx)} (${ago((Date.now() - lastRx) / 1000)})` : '—';
+  $('nCount').textContent = msgCount;
+  const span = hist.length ? (hist[hist.length - 1][0] - hist[0][0]) / 3600000 : 0;
+  $('histInfo').textContent = hist.length ? `${hist.length} points · ${span.toFixed(1)} h stored in this browser` : '';
+}
+
+function renderAlerts() {
+  const d = last || {};
+  const age = lastRx ? (Date.now() - lastRx) / 1000 : Infinity;
+  const list = [];
+  const icon = {
+    bad: '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>',
+    warn: '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></svg>',
+    info: '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>'
+  };
+  if (demo) list.push(['info', '<strong>Demo mode.</strong> All values are simulated; commands go to the simulator, not the real pump.', '<button class="btn" onclick="openSettings()">Connect to the Pi</button>']);
+  if (!demo && brokerState === 'idle') list.push(['info', '<strong>Not connected.</strong> Enter the Raspberry Pi broker details to see live data.', '<button class="btn primary" onclick="openSettings()">Set up connection</button>']);
+  if (!demo && brokerState === 'error') list.push(['bad', `<strong>Broker connection failed:</strong> ${escapeHtml(brokerDetail)}`, '<button class="btn" onclick="openSettings()">Settings</button>']);
+  if (!demo && (brokerState === 'offline' || brokerState === 'connecting') && !lastRx && cfg.configured)
+    list.push(['warn', `<strong>Cannot reach the broker at ${escapeHtml(cfg.url)}</strong> – retrying every few seconds. Check the Pi's IP address and that Mosquitto's WebSocket listener (port 9001) is enabled.`, '<button class="btn" onclick="openSettings()">Settings</button>']);
+  if (d.leak_suspected) list.push(['bad', '<strong class="pulse">Leak suspected.</strong> Outlet flow has stayed at or above 1 L/min for over 60 s. Check taps, pipes and fittings.', '']);
+  if (last && d.level_valid === false) list.push(['bad', '<strong>Level sensor error.</strong> The ultrasonic sensor has not returned a valid echo for 5 s – the pump is held off.', '']);
+  if (!demo && nodeStatus === 'offline') list.push(['bad', '<strong>ESP32 node offline.</strong> The broker reports the node disconnected (last will).', '']);
+  else if (lastRx && age >= LOST_S && (demo || brokerState === 'connected')) list.push(['warn', `<strong>No telemetry for ${ago(age)}.</strong> The node may be offline or out of Wi-Fi range.`, '']);
+  if (d.float_full) list.push(['warn', '<strong>Tank full.</strong> The float switch reports the maximum safe level – the pump is blocked.', '']);
+  if (last && d.control_enabled === false) list.push(['info', '<strong>Startup lock.</strong> The relay stays off for the first 10 s and until two valid level readings.', '']);
+  if (isNum(d.tds_ppm) && d.tds_ppm >= 900) list.push(['warn', `<strong>High TDS (${fmt(d.tds_ppm, 0)} ppm).</strong> Check the water source.`, '']);
+  if (isNum(d.turbidity_voltage) && d.turbidity_voltage < 3.5) list.push(['warn', `<strong>Cloudy water</strong> (turbidity ${fmt(d.turbidity_voltage, 2)} V).`, '']);
+  $('alerts').innerHTML = list.map(([c, t, a]) => `<div class="alert ${c}">${icon[c]}<div>${t}</div>${a ? `<div class="act">${a}</div>` : ''}</div>`).join('');
+}
+const escapeHtml = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+function renderLog() {
+  $('log').innerHTML = events.slice(0, 120).map(e => `<li><time>${hhmm(e.t)}</time><i class="d ${e.level}"></i><span>${escapeHtml(e.text)}</span></li>`).join('') || '<li><span></span><span></span><span class="faint">No events yet.</span></li>';
+  $('logCount').textContent = events.length ? `${events.length} events` : '';
+}
+
+// ------------------------------------------------------------------ browser notification for leaks
+function notifyLeak() {
+  try {
+    if ('Notification' in window && Notification.permission === 'granted') new Notification('AquaWatch: leak suspected', { body: 'Outlet flow ≥ 1 L/min for over 60 s.' });
+  } catch (e) {}
+}
+
+// ------------------------------------------------------------------ charts
+function prepCanvas(c) {
+  const r = c.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  const w = Math.max(1, Math.round(r.width)), h = Math.max(1, Math.round(r.height));
+  if (c.width !== w * dpr || c.height !== h * dpr) { c.width = w * dpr; c.height = h * dpr; }
+  const x = c.getContext('2d'); x.setTransform(dpr, 0, 0, dpr, 0, 0); x.clearRect(0, 0, w, h);
+  return { x, w, h };
+}
+
+function spark(c, pts, color) {
+  const { x, w, h } = prepCanvas(c);
+  const p = pts.filter(q => q[1] !== null);
+  if (p.length < 2) return;
+  const t0 = Date.now() - 600000, t1 = Date.now();
+  const max = Math.max(1, ...p.map(q => q[1]));
+  x.beginPath();
+  p.forEach((q, i) => { const px = (q[0] - t0) / (t1 - t0) * w, py = h - 3 - q[1] / max * (h - 8); i ? x.lineTo(px, py) : x.moveTo(px, py); });
+  x.strokeStyle = color; x.lineWidth = 1.8; x.stroke();
+  x.lineTo((p[p.length - 1][0] - t0) / (t1 - t0) * w, h); x.lineTo((p[0][0] - t0) / (t1 - t0) * w, h); x.closePath();
+  x.globalAlpha = .12; x.fillStyle = color; x.fill(); x.globalAlpha = 1;
+}
+
+let metric = 'level', rangeS = 3600, chartGeom = null;
+const METRICS = {
+  level: { unit: '%', dec: 1, min: 0, max: 100, series: [{ i: 1, name: 'Level', color: '--water' }], bands: [[HIGH, '90 %', '--bad'], [LOW, '30 %', '--warn']], pump: true },
+  flow: { unit: 'L/min', dec: 2, min: 0, series: [{ i: 2, name: 'Inlet', color: '--ok' }, { i: 3, name: 'Outlet', color: '--water' }], bands: [[LEAK_LPM, 'leak rule 1 L/min', '--bad']] },
+  tds: { unit: 'ppm', dec: 0, min: 0, series: [{ i: 4, name: 'TDS', color: '--info' }], bands: [[600, '600 ppm', '--warn']] },
+  turb: { unit: 'V', dec: 2, min: 0, max: 5, series: [{ i: 5, name: 'Turbidity voltage', color: '--warn' }], bands: [[4.0, 'clear ≥ 4.0 V', '--ok']] },
+  temp: { unit: '°C', dec: 1, series: [{ i: 6, name: 'Probe 1 (water)', color: '--bad' }, { i: 7, name: 'Probe 2', color: '--info' }] }
+};
+
+function drawChart() {
+  const c = $('chart'), m = METRICS[metric];
+  const { x, w, h } = prepCanvas(c);
+  const t1 = Date.now(), t0 = t1 - rangeS * 1000;
+  const pts = hist.filter(p => p[0] >= t0);
+  const vals = [];
+  m.series.forEach(s => pts.forEach(p => { if (p[s.i] !== null) vals.push(p[s.i]); }));
+  $('chartEmpty').style.display = vals.length ? 'none' : 'grid';
+  $('legend').innerHTML = m.series.map(s => `<span><i style="background:${css(s.color)}"></i>${s.name}</span>`).join('') + (m.pump ? `<span><i style="background:${css('--ok')};opacity:.35;height:10px"></i>pump running</span>` : '');
+  const L = 48, R = 12, Tp = 10, B = 26, W = w - L - R, H = h - Tp - B;
+  let lo = m.min !== undefined ? m.min : Math.min(...vals), hi = m.max !== undefined ? m.max : Math.max(...vals);
+  if (vals.length) { if (m.max === undefined) hi = Math.max(hi, ...(m.bands || []).map(b => b[0] * 1.1)); }
+  if (!vals.length || !isFinite(lo) || !isFinite(hi)) { lo = m.min ?? 0; hi = m.max ?? 1; }
+  if (hi - lo < 1e-6) { hi += 1; lo -= m.min !== undefined ? 0 : 1; }
+  const pad = (hi - lo) * 0.08; if (m.max === undefined) hi += pad; if (m.min === undefined) lo -= pad;
+  const X = t => L + (t - t0) / (t1 - t0) * W, Y = v => Tp + H - (v - lo) / (hi - lo) * H;
+  chartGeom = { L, R, Tp, B, W, H, t0, t1, lo, hi, X, Y, pts, m };
+  const ink = css('--muted'), grid = css('--line');
+  x.font = '11px system-ui,sans-serif'; x.fillStyle = ink; x.strokeStyle = grid; x.lineWidth = 1;
+  // y grid
+  for (let k = 0; k <= 4; k++) {
+    const v = lo + (hi - lo) * k / 4, y = Y(v);
+    x.beginPath(); x.moveTo(L, y); x.lineTo(L + W, y); x.stroke();
+    x.textAlign = 'right'; x.textBaseline = 'middle'; x.fillText(fmt(v, m.dec >= 2 ? 1 : 0), L - 6, y);
+  }
+  x.save(); x.translate(12, Tp + H / 2); x.rotate(-Math.PI / 2); x.textAlign = 'center'; x.fillText(m.unit, 0, 0); x.restore();
+  // x labels
+  x.textAlign = 'center'; x.textBaseline = 'top';
+  for (let k = 0; k <= 5; k++) { const t = t0 + (t1 - t0) * k / 5; x.fillText(new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), X(t), Tp + H + 7); }
+  // pump running shading
+  if (m.pump) {
+    x.fillStyle = css('--ok'); x.globalAlpha = .12;
+    let start = null;
+    pts.forEach((p, i) => {
+      if (p[8] && start === null) start = p[0];
+      const end = !p[8] || i === pts.length - 1;
+      if (start !== null && end) { x.fillRect(X(start), Tp, Math.max(1, X(p[0]) - X(start)), H); start = null; }
+    });
+    x.globalAlpha = 1;
+  }
+  // threshold bands
+  (m.bands || []).forEach(([v, lab, col]) => {
+    if (v < lo || v > hi) return;
+    x.strokeStyle = css(col); x.setLineDash([4, 4]); x.beginPath(); x.moveTo(L, Y(v)); x.lineTo(L + W, Y(v)); x.stroke(); x.setLineDash([]);
+    x.fillStyle = css(col); x.textAlign = 'right'; x.textBaseline = 'bottom'; x.fillText(lab, L + W - 4, Y(v) - 2);
+  });
+  // series (break the line on gaps > 60 s)
+  m.series.forEach(s => {
+    x.strokeStyle = css(s.color); x.lineWidth = 2; x.beginPath();
+    let prevT = null;
+    pts.forEach(p => {
+      const v = p[s.i];
+      if (v === null) { prevT = null; return; }
+      if (prevT === null || p[0] - prevT > 60000) x.moveTo(X(p[0]), Y(v)); else x.lineTo(X(p[0]), Y(v));
+      prevT = p[0];
+    });
+    x.stroke();
+  });
+}
+
+function chartHover(ev) {
+  const g = chartGeom, tip = $('tip');
+  if (!g || !g.pts.length) { tip.style.display = 'none'; return; }
+  const r = $('chart').getBoundingClientRect();
+  const mx = ev.clientX - r.left;
+  if (mx < g.L || mx > g.L + g.W) { tip.style.display = 'none'; drawChart(); return; }
+  const t = g.t0 + (mx - g.L) / g.W * (g.t1 - g.t0);
+  let best = g.pts[0];
+  for (const p of g.pts) if (Math.abs(p[0] - t) < Math.abs(best[0] - t)) best = p;
+  drawChart();
+  const x = $('chart').getContext('2d');
+  x.strokeStyle = css('--muted'); x.globalAlpha = .5; x.beginPath(); x.moveTo(g.X(best[0]), g.Tp); x.lineTo(g.X(best[0]), g.Tp + g.H); x.stroke(); x.globalAlpha = 1;
+  g.m.series.forEach(s => { if (best[s.i] !== null) { x.fillStyle = css(s.color); x.beginPath(); x.arc(g.X(best[0]), g.Y(best[s.i]), 4, 0, 7); x.fill(); } });
+  tip.innerHTML = `<div class="faint">${new Date(best[0]).toLocaleString()}</div>` + g.m.series.map(s => `<div><span style="color:${css(s.color)}">●</span> ${s.name}: <b>${fmt(best[s.i], g.m.dec)} ${g.m.unit}</b></div>`).join('') + (g.m.pump ? `<div class="faint">pump ${best[8] ? 'running' : 'off'}</div>` : '');
+  tip.style.display = 'block';
+  const left = Math.min(Math.max(g.X(best[0]) + 12, 0), r.width - tip.offsetWidth - 4);
+  tip.style.left = left + 'px'; tip.style.top = '8px';
+}
+
+// ------------------------------------------------------------------ demo (simulated node)
+const sim = { level: 55, mode: 'AUTO', pump: false, fill: false, inTot: 0, outTot: 0, enabled: false, t0: 0, outflow: 0, useUntil: 0, highSince: 0, leak: false, floatFull: false };
+function startDemo() {
+  stopDemo(); if (client) { try { client.end(true); } catch (e) {} client = null; }
+  demo = true; setBroker('demo'); nodeStatus = 'online'; sim.t0 = Date.now();
+  logEvent('info', 'Demo started (simulated data)');
+  demoTick(); demoTimer = setInterval(demoTick, 2000);
+}
+function stopDemo() { if (demoTimer) clearInterval(demoTimer); demoTimer = null; if (demo) { demo = false; last = null; lastRx = 0; } }
+function demoCommand(cmd) { setTimeout(() => { sim.mode = { ON: 'MANUAL_ON', OFF: 'MANUAL_OFF', AUTO: 'AUTO' }[cmd]; if (sim.mode === 'AUTO') sim.fill = false; demoTick(); }, 600); }
+function demoTick() {
+  const now = Date.now(), dt = 2 / 60, cap = Number(cfg.capacity) || 20;
+  if (!sim.enabled && now - sim.t0 > 10000) sim.enabled = true;
+  if (now > sim.useUntil && Math.random() < 0.08) { sim.outflow = 0.6 + Math.random() * 1.2; sim.useUntil = now + 8000 + Math.random() * 40000; }
+  if (now > sim.useUntil) sim.outflow = 0;
+  sim.floatFull = sim.level >= 97;
+  if (sim.mode === 'AUTO' && sim.level <= LOW) sim.fill = true;
+  let want = sim.mode === 'AUTO' ? sim.fill : sim.mode === 'MANUAL_ON';
+  if (sim.floatFull) { want = false; sim.fill = false; }
+  if (!sim.enabled) want = false;
+  sim.pump = want;
+  const inflow = sim.pump ? 2.4 + Math.random() * 0.2 : 0;
+  sim.level = Math.max(0, Math.min(100, sim.level + (inflow - sim.outflow) * dt / cap * 100));
+  sim.inTot += inflow * dt; sim.outTot += sim.outflow * dt;
+  if (sim.outflow >= LEAK_LPM) { if (!sim.highSince) sim.highSince = now; } else sim.highSince = 0;
+  sim.leak = !!sim.highSince && now - sim.highSince >= LEAK_S * 1000;
+  const lvl = Math.round(sim.level * 10) / 10;
+  onTelemetry({
+    timestamp: new Date().toISOString(), tank_id: 'tank-01 (demo)', water_level_percent: lvl,
+    distance_cm: +(100 - lvl * 0.85).toFixed(1), level_valid: true,
+    inlet_flow_lpm: +inflow.toFixed(3), outlet_flow_lpm: +sim.outflow.toFixed(3),
+    inlet_total_l: +sim.inTot.toFixed(3), outlet_total_l: +sim.outTot.toFixed(3),
+    tds_ppm: +(180 + Math.sin(now / 60000) * 12 + Math.random() * 4).toFixed(1),
+    turbidity_voltage: +(4.08 + Math.random() * 0.04).toFixed(3),
+    temperature_c: +(24.5 + Math.sin(now / 300000)).toFixed(2), temperature_1_c: +(24.5 + Math.sin(now / 300000)).toFixed(2),
+    temperature_2_c: +(26 + Math.sin(now / 400000) * 1.5).toFixed(2),
+    float_full: sim.floatFull, low_level: lvl <= LOW, high_level: lvl >= HIGH || sim.floatFull,
+    pump_on: sim.pump, pump_mode: sim.mode, filling: sim.fill, control_enabled: sim.enabled,
+    leak_suspected: sim.leak, rssi_dbm: -55 - Math.round(Math.random() * 8)
+  });
+}
+
+// ------------------------------------------------------------------ settings dialog
+function openSettings() {
+  $('sUrl').value = cfg.url; $('sUser').value = cfg.user; $('sPass').value = sessionPass;
+  $('sRemember').checked = !!cfg.remember; $('sBase').value = cfg.base; $('sCap').value = cfg.capacity; $('sConfirm').checked = !!cfg.confirm;
+  $('dlgSettings').showModal();
+}
+window.openSettings = openSettings;
+$('frmSettings').addEventListener('submit', e => {
+  e.preventDefault();
+  cfg.url = $('sUrl').value.trim(); cfg.user = $('sUser').value.trim(); sessionPass = $('sPass').value;
+  cfg.remember = $('sRemember').checked; cfg.base = $('sBase').value.trim().replace(/\/+$/, '') || 'water-monitoring/tank';
+  cfg.capacity = Math.max(1, Number($('sCap').value) || 20); cfg.confirm = $('sConfirm').checked;
+  cfg.pass = cfg.remember ? sessionPass : '';
+  cfg.configured = true;
+  store.set('cfg', cfg);
+  $('dlgSettings').close();
+  last = null; lastRx = 0; nodeStatus = null;
+  connect(); renderAll();
+});
+$('btnCancel').onclick = () => $('dlgSettings').close();
+$('btnDemo').onclick = () => { $('dlgSettings').close(); startDemo(); };
+$('btnSettings').onclick = openSettings;
+
+// ------------------------------------------------------------------ other controls
+document.querySelectorAll('.modebtn').forEach(b => b.addEventListener('click', () => askCommand(b.dataset.cmd)));
+$('metricTabs').addEventListener('click', e => { const b = e.target.closest('.tab'); if (!b) return; metric = b.dataset.m; document.querySelectorAll('#metricTabs .tab').forEach(t => t.classList.toggle('active', t === b)); drawChart(); });
+$('rangeTabs').addEventListener('click', e => { const b = e.target.closest('.tab'); if (!b) return; rangeS = +b.dataset.r; document.querySelectorAll('#rangeTabs .tab').forEach(t => t.classList.toggle('active', t === b)); drawChart(); });
+$('chart').addEventListener('mousemove', chartHover);
+$('chart').addEventListener('mouseleave', () => { $('tip').style.display = 'none'; drawChart(); });
+$('btnCsv').onclick = () => {
+  const head = 'time,level_percent,inlet_lpm,outlet_lpm,tds_ppm,turbidity_v,temp1_c,temp2_c,pump_on\n';
+  const body = hist.map(p => [new Date(p[0]).toISOString(), ...p.slice(1).map(v => v === null ? '' : v)].join(',')).join('\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([head + body], { type: 'text/csv' }));
+  a.download = `aquawatch_history_${todayKey()}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+};
+$('btnClear').onclick = () => { if (!confirm('Clear the history and event log stored in this browser?')) return; hist = []; events = []; store.del('hist'); store.del('events'); renderLog(); renderAll(); };
+$('btnTheme').onclick = () => {
+  const cur = document.documentElement.getAttribute('data-theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+  const next = cur === 'dark' ? 'light' : 'dark';
+  document.documentElement.setAttribute('data-theme', next); store.set('theme', next); renderAll();
+};
+(function () { const t = store.get('theme', null); if (t) document.documentElement.setAttribute('data-theme', t); })();
+window.addEventListener('resize', () => { drawChart(); renderFlow(); });
+window.addEventListener('beforeunload', () => store.set('hist', hist));
+document.addEventListener('click', function askNotif() {
+  document.removeEventListener('click', askNotif);
+  try { if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission(); } catch (e) {}
+});
+
+// periodic refresh of ages, stale state, command timeouts and buzzer blink
+setInterval(() => { renderStatus(); renderAlerts(); renderPump(); renderLeak(); renderNode(); }, 1000);
+
+// ------------------------------------------------------------------ start
+renderLog(); renderAll();
+if (qs.get('demo') === '1') startDemo();
+else if (cfg.configured || qs.get('broker')) connect();
+</script>
+</body>
+</html>
